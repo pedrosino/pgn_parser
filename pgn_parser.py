@@ -2,7 +2,6 @@
 Autor: Pedro Santos, feito com ajuda do Claude AI
 Junho de 2026"""
 
-import calendar
 import io
 import re
 from datetime import datetime, timedelta
@@ -67,11 +66,12 @@ def parse_time(data, end_time_str, utc_offset_hours):
         #parts = time_part.split(":")
         #h, m = int(parts[0]), int(parts[1])
         #dt = datetime(2000, 1, 1, h, m) + timedelta(hours=utc_offset_hours)
-
-        tempo = datetime.strptime(time_part, "%H:%M:%S").time()
+        # Na exportação a data vem correta, mas o horário vem em GMT, então precisamos ajustar para o fuso horário do usuário
+        #tempo = datetime.strptime(time_part, "%H:%M:%S").time()
+        tempo = (datetime.strptime(time_part, "%H:%M:%S") + timedelta(hours=utc_offset_hours)).time()
         #if len(time_part.split(":")) == 3 else datetime.strptime(time_part, "%H:%M").time()
 
-        data_completa = datetime.combine(data, tempo) + timedelta(hours=utc_offset_hours)
+        data_completa = datetime.combine(data, tempo) #+ timedelta(hours=utc_offset_hours)
         return data_completa #dt.strftime("%H:%M")
     except ValueError:
         # Fallback: return up to first 5 chars but handle short strings
@@ -212,8 +212,12 @@ def parse_pgn(pgn_text, username, utc_offset):
         # Date
         try:
             date_obj = datetime.strptime(date_str, "%Y.%m.%d")
+            print("Date object:")
+            print(date_obj)
             # data = date_obj.strftime("%d/%m/%Y")
             data_completa = parse_time(date_obj, end_time_str, utc_offset)
+            print("Complete date:")
+            print(data_completa)
             data = data_completa.strftime("%d/%m/%Y")
             hora = data_completa.strftime("%H:%M:%S") if data_completa else ""
         except ValueError:
