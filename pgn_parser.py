@@ -34,6 +34,7 @@ TERMINATION_MAP = [
     ("xeque-mate", "Xeque-mate"),
     ("checkmate", "Xeque-mate"),
     ("tempo esgotado", "Tempo"),
+    ("tempo", "Tempo"),
     ("time", "Tempo"),
     ("acordo", "Acordo"),
     ("agreement", "Acordo"),
