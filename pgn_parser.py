@@ -133,8 +133,10 @@ def build_month_range(start_month, end_month):
 
 def build_month_range_from_dates(start_date, end_date):
     """Gera a lista de meses entre duas datas, inclusive."""
-    start_dt = start_date.replace(day=1)
-    end_dt = end_date.replace(day=1)
+    # Normalize to datetime objects (first day of month) to avoid
+    # comparing `datetime.datetime` with `datetime.date`.
+    start_dt = datetime(start_date.year, start_date.month, 1)
+    end_dt = datetime(end_date.year, end_date.month, 1)
 
     if start_dt > end_dt:
         raise ValueError("A data final não pode ser anterior à data inicial.")
@@ -213,12 +215,8 @@ def parse_pgn(pgn_text, username, utc_offset):
         # Date
         try:
             date_obj = datetime.strptime(date_str, "%Y.%m.%d")
-            print("Date object:")
-            print(date_obj)
             # data = date_obj.strftime("%d/%m/%Y")
             data_completa = parse_time(date_obj, end_time_str, utc_offset)
-            print("Complete date:")
-            print(data_completa)
             data = data_completa.strftime("%d/%m/%Y")
             hora = data_completa.strftime("%H:%M:%S") if data_completa else ""
         except ValueError:
