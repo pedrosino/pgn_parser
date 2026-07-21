@@ -46,6 +46,7 @@ TERMINATION_MAP = [
     ("stalemate", "Afogamento"),
     ("50 moves", "Regra dos 50 lances"),
     ("50-move", "Regra dos 50 lances"),
+    ("50 lances", "Regra dos 50 lances"),
 ]
 
 def classify_termination(termination):
