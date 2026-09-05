@@ -65,15 +65,7 @@ def parse_time(data, end_time_str, utc_offset_hours):
     # Format: "18:32:28 GMT+0000" or "1:13:03 GMT+0000" or "1:13:03"
     time_part = end_time_str.split(" ")[0]
     try:
-        #parts = time_part.split(":")
-        #h, m = int(parts[0]), int(parts[1])
-        #dt = datetime(2000, 1, 1, h, m) + timedelta(hours=utc_offset_hours)
-        # Na exportação a data vem correta, mas o horário vem em GMT, então precisamos ajustar para o fuso horário do usuário
-        #tempo = datetime.strptime(time_part, "%H:%M:%S").time()
-        tempo = (datetime.strptime(time_part, "%H:%M:%S") + timedelta(hours=utc_offset_hours)).time()
-        #if len(time_part.split(":")) == 3 else datetime.strptime(time_part, "%H:%M").time()
-
-        data_completa = datetime.combine(data, tempo) #+ timedelta(hours=utc_offset_hours)
+        data_completa = datetime.combine(data, datetime.strptime(time_part, "%H:%M:%S").time()) + timedelta(hours=utc_offset_hours)
         return data_completa #dt.strftime("%H:%M")
     except ValueError:
         # Fallback: return up to first 5 chars but handle short strings
@@ -184,6 +176,7 @@ def parse_pgn(pgn_text, username, utc_offset):
         termination = tags.get("Termination", "")
         time_control = tags.get("TimeControl", "")
         date_str = tags.get("EndDate", "") if tags.get("EndDate", "") != "" else tags.get("Date", "")
+        start_time_str = tags.get("StartTime", "")
         end_time_str = tags.get("EndTime", "")
 
         # Determine player color
@@ -220,6 +213,7 @@ def parse_pgn(pgn_text, username, utc_offset):
             data_completa = parse_time(date_obj, end_time_str, utc_offset)
             data = data_completa.strftime("%d/%m/%Y")
             hora = data_completa.strftime("%H:%M:%S") if data_completa else ""
+            duracao = datetime.strptime(end_time_str.split(" ")[0], "%H:%M:%S") - datetime.strptime(start_time_str.split(" ")[0], "%H:%M:%S") if end_time_str and start_time_str else None
         except ValueError:
             data = date_str
 
@@ -250,9 +244,10 @@ def parse_pgn(pgn_text, username, utc_offset):
             "Detalhe": detalhe,
             "Lances": num_lances,
             "Rating": my_elo,
+            "Duração": str(duracao) if duracao else "",
         })
 
-    return pd.DataFrame(records)
+    return pd.DataFrame(records).sort_values(by=["Data", "Hora"], ascending=[True, True]).reset_index(drop=True)
 
 def main():
     """Função principal para a interface Streamlit."""
