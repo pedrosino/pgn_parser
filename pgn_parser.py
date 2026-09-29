@@ -3,6 +3,7 @@ Autor: Pedro Santos, feito com ajuda do Claude AI
 Junho de 2026"""
 
 import io
+import json
 import re
 from datetime import datetime, timedelta
 from urllib.error import HTTPError, URLError
@@ -143,18 +144,18 @@ def build_month_range_from_dates(start_date, end_date):
             current = datetime(current.year, current.month + 1, 1)
 
 
-def fetch_pgn_from_chess_com(username, year, month):
-    """Busca o arquivo PGN mensal de um jogador no chess.com."""
-    url = f"https://api.chess.com/pub/player/{quote(username)}/games/{year}/{month:02d}/pgn"
+def fetch_games_from_chess_com(username, year, month):
+    """Busca o JSON mensal de partidas de um jogador no chess.com."""
+    url = f"https://api.chess.com/pub/player/{quote(username)}/games/{year}/{month:02d}"
     try:
         with urlopen(url, timeout=20) as response:
             return response.read().decode("utf-8", errors="replace")
     except HTTPError as exc:
         if exc.code == 404:
             return None
-        raise RuntimeError(f"Falha ao buscar o PGN {year}/{month:02d}: HTTP {exc.code}") from exc
+        raise RuntimeError(f"Falha ao buscar as partidas {year}/{month:02d}: HTTP {exc.code}") from exc
     except URLError as exc:
-        raise RuntimeError(f"Falha ao buscar o PGN {year}/{month:02d}: {exc}") from exc
+        raise RuntimeError(f"Falha ao buscar as partidas {year}/{month:02d}: {exc}") from exc
 
 
 def parse_pgn(pgn_text, username, utc_offset):
@@ -207,6 +208,8 @@ def parse_pgn(pgn_text, username, utc_offset):
         tipo = TIME_CONTROL_MAP.get(base_tc, f"Outro ({time_control})")
 
         # Date
+        hora = ""
+        duracao = None
         try:
             date_obj = datetime.strptime(date_str, "%Y.%m.%d")
             # data = date_obj.strftime("%d/%m/%Y")
@@ -249,11 +252,56 @@ def parse_pgn(pgn_text, username, utc_offset):
 
     return pd.DataFrame(records).sort_values(by=["Data", "Hora"], ascending=[True, True]).reset_index(drop=True)
 
+
+def parse_chess_com_json(json_text, username, utc_offset):
+    """Processa o JSON exportado pelo Chess.com e inclui as precisões dos jogadores."""
+    data = json.loads(json_text)
+    records = []
+
+    for game in data.get("games", []):
+        pgn_text = game.get("pgn", "")
+        if not pgn_text.strip():
+            continue
+
+        game_df = parse_pgn(pgn_text, username, utc_offset)
+        if game_df.empty:
+            continue
+
+        record = game_df.iloc[0].to_dict()
+        accuracies = game.get("accuracies", {})
+        if record["Cor"] == "Brancas":
+            player_accuracy = accuracies.get("white")
+            opponent_accuracy = accuracies.get("black")
+        elif record["Cor"] == "Pretas":
+            player_accuracy = accuracies.get("black")
+            opponent_accuracy = accuracies.get("white")
+        else:
+            player_accuracy = None
+            opponent_accuracy = None
+
+        record_with_accuracies = {}
+        for column, value in record.items():
+            record_with_accuracies[column] = value
+            if column == "Lances":
+                record_with_accuracies["Precisão"] = player_accuracy
+        record_with_accuracies["Precisão adversário"] = opponent_accuracy
+        records.append(record_with_accuracies)
+
+    if not records:
+        return pd.DataFrame(columns=[
+            "Tipo", "Data", "Hora", "Cor", "Resultado", "Detalhe", "Lances",
+            "Precisão", "Rating", "Duração", "Precisão adversário",
+        ])
+
+    return pd.DataFrame(records).sort_values(
+        by=["Data", "Hora"], ascending=[True, True]
+    ).reset_index(drop=True)
+
 def main():
     """Função principal para a interface Streamlit."""
-    st.set_page_config(page_title="PGN → Planilha", page_icon="♟️", layout="centered")
+    st.set_page_config(page_title="Xadrez → Planilha", page_icon="♟️", layout="centered")
 
-    st.title("♟️ PGN → Planilha")
+    st.title("♟️ Xadrez → Planilha")
     st.caption("Exporte suas partidas do Chess.com para Excel")
 
     col_user, col_tz = st.columns([2, 1])
@@ -271,18 +319,25 @@ def main():
 
     source_mode = st.radio(
         "Como quer carregar as partidas?",
-        ["Enviar arquivo PGN", "Buscar automaticamente no chess.com"],
+        ["Enviar arquivo PGN", "Enviar arquivo JSON", "Buscar automaticamente no chess.com"],
         horizontal=True,
     )
 
-    if source_mode == "Enviar arquivo PGN":
-        uploaded = st.file_uploader("Envie o arquivo .pgn", type=["pgn", "txt"])
+    if source_mode in ("Enviar arquivo PGN", "Enviar arquivo JSON"):
+        is_json = source_mode == "Enviar arquivo JSON"
+        uploaded = st.file_uploader(
+            "Envie o arquivo .json" if is_json else "Envie o arquivo .pgn",
+            type=["json"] if is_json else ["pgn", "txt"],
+        )
 
         if uploaded and username.strip():
-            pgn_text = uploaded.read().decode("utf-8", errors="replace")
+            file_text = uploaded.read().decode("utf-8", errors="replace")
 
             with st.spinner("Processando partidas..."):
-                df = parse_pgn(pgn_text, username.strip(), utc_offset)
+                if is_json:
+                    df = parse_chess_com_json(file_text, username.strip(), utc_offset)
+                else:
+                    df = parse_pgn(file_text, username.strip(), utc_offset)
 
             st.success(f"✅ {len(df)} partidas encontradas para **{username}**")
             render_results(df, username)
@@ -315,15 +370,15 @@ def main():
                     with st.spinner("Buscando e processando os arquivos PGN..."):
                         for year, month in months:
                             try:
-                                pgn_text = fetch_pgn_from_chess_com(username.strip(), year, month)
+                                games_json = fetch_games_from_chess_com(username.strip(), year, month)
                             except RuntimeError as exc:
                                 st.warning(str(exc))
                                 continue
 
-                            if not pgn_text or not pgn_text.strip():
+                            if not games_json or not games_json.strip():
                                 continue
 
-                            month_df = parse_pgn(pgn_text, username.strip(), utc_offset)
+                            month_df = parse_chess_com_json(games_json, username.strip(), utc_offset)
                             if month_df.empty:
                                 continue
 
@@ -355,7 +410,7 @@ def render_results(df, username):
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
         df.to_excel(writer, index=False, sheet_name="Partidas")
         ws = writer.sheets["Partidas"]
-        col_widths = {"A": 12, "B": 12, "C": 8, "D": 10, "E": 10, "F": 22, "G": 8, "H": 8, "I": 10}
+        col_widths = {"A": 12, "B": 12, "C": 12, "D": 8, "E": 10, "F": 10, "G": 22, "H": 8, "I": 16, "J": 10, "K": 20}
         for col, width in col_widths.items():
             if col <= chr(64 + len(df.columns)):
                 ws.column_dimensions[col].width = width
