@@ -297,101 +297,107 @@ def parse_chess_com_json(json_text, username, utc_offset):
         by=["Data", "Hora"], ascending=[True, True]
     ).reset_index(drop=True)
 
+def centered_content():
+    # standard center layout proportions on a wide screen
+    _, center_col, _ = st.columns([1, 4, 1])
+    return center_col
+
 def main():
     """Função principal para a interface Streamlit."""
-    st.set_page_config(page_title="Xadrez → Planilha", page_icon="♟️", layout="centered")
+    st.set_page_config(page_title="Xadrez → Planilha", page_icon="♟️", layout="wide")
 
-    st.title("♟️ Xadrez → Planilha")
-    st.caption("Exporte suas partidas do Chess.com para Excel")
+    with centered_content():
+        st.title("♟️ Xadrez → Planilha")
+        st.caption("Exporte suas partidas do Chess.com para Excel")
 
-    col_user, col_tz = st.columns([2, 1])
-    with col_user:
-        username = st.text_input("Seu nome de usuário no Chess.com", placeholder="ex: PedroSantosG")
-    with col_tz:
-        utc_offset = st.number_input(
-            "Fuso horário (UTC)",
-            min_value=-12,
-            max_value=14,
-            value=-3,
-            step=1,
-            help="Ex: Brasília = -3",
+        col_user, col_tz = st.columns([2, 1])
+        with col_user:
+            username = st.text_input("Seu nome de usuário no Chess.com", placeholder="ex: PedroSantosG")
+        with col_tz:
+            utc_offset = st.number_input(
+                "Fuso horário (UTC)",
+                min_value=-12,
+                max_value=14,
+                value=-3,
+                step=1,
+                help="Ex: Brasília = -3",
+            )
+
+        source_mode = st.radio(
+            "Como quer carregar as partidas?",
+            ["Enviar arquivo PGN", "Enviar arquivo JSON", "Buscar automaticamente no chess.com"],
+            horizontal=True,
         )
 
-    source_mode = st.radio(
-        "Como quer carregar as partidas?",
-        ["Enviar arquivo PGN", "Enviar arquivo JSON", "Buscar automaticamente no chess.com"],
-        horizontal=True,
-    )
+        if source_mode in ("Enviar arquivo PGN", "Enviar arquivo JSON"):
+            is_json = source_mode == "Enviar arquivo JSON"
+            uploaded = st.file_uploader(
+                "Envie o arquivo .json" if is_json else "Envie o arquivo .pgn",
+                type=["json"] if is_json else ["pgn", "txt"],
+            )
 
-    if source_mode in ("Enviar arquivo PGN", "Enviar arquivo JSON"):
-        is_json = source_mode == "Enviar arquivo JSON"
-        uploaded = st.file_uploader(
-            "Envie o arquivo .json" if is_json else "Envie o arquivo .pgn",
-            type=["json"] if is_json else ["pgn", "txt"],
-        )
+            if uploaded and username.strip():
+                file_text = uploaded.read().decode("utf-8", errors="replace")
 
-        if uploaded and username.strip():
-            file_text = uploaded.read().decode("utf-8", errors="replace")
-
-            with st.spinner("Processando partidas..."):
-                if is_json:
-                    df = parse_chess_com_json(file_text, username.strip(), utc_offset)
-                else:
-                    df = parse_pgn(file_text, username.strip(), utc_offset)
-
-            st.success(f"✅ {len(df)} partidas encontradas para **{username}**")
-            render_results(df, username)
-        elif uploaded and not username.strip():
-            st.warning("Preencha o nome de usuário para processar o arquivo.")
-    else:
-        st.info("Informe o período e o aplicativo buscará os arquivos PGN de cada mês diretamente do chess.com.")
-        today = datetime.now().date()
-        default_start = today.replace(day=1)
-        default_end = today
-
-        col_start, col_end = st.columns(2)
-        with col_start:
-            start_date = st.date_input("Data inicial", value=default_start, format="DD/MM/YYYY")
-        with col_end:
-            end_date = st.date_input("Data final", value=default_end, format="DD/MM/YYYY")
-
-        if st.button("Buscar partidas no chess.com", type="primary"):
-            if not username.strip():
-                st.warning("Preencha o nome de usuário para buscar as partidas.")
-            else:
-                try:
-                    months = list(build_month_range_from_dates(start_date, end_date))
-                except ValueError as exc:
-                    st.error(str(exc))
-                    months = []
-
-                if months:
-                    frames = []
-                    with st.spinner("Buscando e processando os arquivos PGN..."):
-                        for year, month in months:
-                            try:
-                                games_json = fetch_games_from_chess_com(username.strip(), year, month)
-                            except RuntimeError as exc:
-                                st.warning(str(exc))
-                                continue
-
-                            if not games_json or not games_json.strip():
-                                continue
-
-                            month_df = parse_chess_com_json(games_json, username.strip(), utc_offset)
-                            if month_df.empty:
-                                continue
-
-                            month_df = month_df.copy()
-                            month_df.insert(0, "Mês", f"{year:04d}-{month:02d}")
-                            frames.append(month_df)
-
-                    if frames:
-                        df = pd.concat(frames, ignore_index=True)
-                        st.success(f"✅ {len(df)} partidas encontradas para **{username}** no período informado")
-                        render_results(df, username)
+                with st.spinner("Processando partidas..."):
+                    if is_json:
+                        df = parse_chess_com_json(file_text, username.strip(), utc_offset)
                     else:
-                        st.warning("Nenhum arquivo PGN foi encontrado para esse usuário e período.")
+                        df = parse_pgn(file_text, username.strip(), utc_offset)
+
+                st.success(f"✅ {len(df)} partidas encontradas para **{username}**")
+                render_results(df, username)
+            elif uploaded and not username.strip():
+                st.warning("Preencha o nome de usuário para processar o arquivo.")
+        else:
+            st.info("Informe o período e o aplicativo buscará os arquivos PGN de cada mês diretamente do chess.com.")
+            today = datetime.now().date()
+            default_start = today.replace(day=1)
+            default_end = today
+
+            col_start, col_end = st.columns(2)
+            with col_start:
+                start_date = st.date_input("Data inicial", value=default_start, format="DD/MM/YYYY")
+            with col_end:
+                end_date = st.date_input("Data final", value=default_end, format="DD/MM/YYYY")
+
+            if st.button("Buscar partidas no chess.com", type="primary"):
+                if not username.strip():
+                    st.warning("Preencha o nome de usuário para buscar as partidas.")
+                else:
+                    try:
+                        months = list(build_month_range_from_dates(start_date, end_date))
+                    except ValueError as exc:
+                        st.error(str(exc))
+                        months = []
+
+                    if months:
+                        frames = []
+                        with st.spinner("Buscando e processando os arquivos PGN..."):
+                            for year, month in months:
+                                try:
+                                    games_json = fetch_games_from_chess_com(username.strip(), year, month)
+                                except RuntimeError as exc:
+                                    st.warning(str(exc))
+                                    continue
+
+                                if not games_json or not games_json.strip():
+                                    continue
+
+                                month_df = parse_chess_com_json(games_json, username.strip(), utc_offset)
+                                if month_df.empty:
+                                    continue
+
+                                month_df = month_df.copy()
+                                month_df.insert(0, "Mês", f"{year:04d}-{month:02d}")
+                                frames.append(month_df)
+
+                        if frames:
+                            df = pd.concat(frames, ignore_index=True)
+                            st.success(f"✅ {len(df)} partidas encontradas para **{username}** no período informado")
+                            render_results(df, username)
+                        else:
+                            st.warning("Nenhum arquivo PGN foi encontrado para esse usuário e período.")
 
 
 def render_results(df, username):
