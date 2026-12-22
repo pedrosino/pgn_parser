@@ -50,6 +50,8 @@ TERMINATION_MAP = [
     ("50 lances", "Regra dos 50 lances"),
 ]
 
+COLS_NOTAS = ["Rating da partida", "Rating da partida (adv.)"]
+
 def classify_termination(termination):
     """Classifica a forma de término da partida com base na tag Termination."""
     term_lower = termination.lower()
@@ -238,6 +240,12 @@ def parse_pgn(pgn_text, username, utc_offset):
                 #else:
                 #    num_lances = last_num * 2
 
+        # Busca dados do adversário
+        opp_tag = {"Brancas": "BlackElo", "Pretas": "WhiteElo"}.get(cor)
+        opp_elo = int(tags[opp_tag]) if opp_tag else None
+        link = tags.get("Link", "")
+        analise = link.replace("/game/", "/analysis/game/") + "/review" if link else ""
+
         records.append({
             "Tipo": tipo,
             "Data": data,
@@ -248,6 +256,9 @@ def parse_pgn(pgn_text, username, utc_offset):
             "Lances": num_lances,
             "Rating": my_elo,
             "Duração": str(duracao) if duracao else "",
+            "Rating adversário": opp_elo,
+            "Link": link,
+            "Análise": analise
         })
 
     return pd.DataFrame(records).sort_values(by=["Data", "Hora"], ascending=[True, True]).reset_index(drop=True)
@@ -268,6 +279,9 @@ def parse_chess_com_json(json_text, username, utc_offset):
             continue
 
         record = game_df.iloc[0].to_dict()
+        url = game.get("url", "")
+        if url:
+            record["Análise"] = url.replace("/game/", "/analysis/game/") + "/review"
         accuracies = game.get("accuracies", {})
         if record["Cor"] == "Brancas":
             player_accuracy = accuracies.get("white")
@@ -290,12 +304,31 @@ def parse_chess_com_json(json_text, username, utc_offset):
     if not records:
         return pd.DataFrame(columns=[
             "Tipo", "Data", "Hora", "Cor", "Resultado", "Detalhe", "Lances",
-            "Precisão", "Rating", "Duração", "Precisão adversário",
+            "Precisão", "Rating", "Duração", "Precisão adversário", "Link", "Análise"
         ])
 
     return pd.DataFrame(records).sort_values(
         by=["Data", "Hora"], ascending=[True, True]
     ).reset_index(drop=True)
+
+def aplicar_notas(df, arquivo):
+    df = df.copy()
+    for col in COLS_NOTAS:
+        df[col] = pd.NA
+    if arquivo is None:
+        return df
+
+    notas = pd.read_excel(arquivo)
+    if not {"Link", *COLS_NOTAS} <= set(notas.columns):
+        st.warning("A planilha precisa ter as colunas Link e de rating da partida.")
+        return df
+
+    notas = (notas.dropna(subset=["Link"])
+                  .drop_duplicates("Link", keep="last")
+                  .set_index("Link"))
+    for col in COLS_NOTAS:
+        df[col] = df["Link"].map(notas[col])
+    return df
 
 def centered_content():
     # standard center layout proportions on a wide screen
@@ -329,6 +362,8 @@ def main():
             horizontal=True,
         )
 
+        notas = st.file_uploader("Planilha com anotações (opcional)", type=["xlsx", "xls"])
+
         if source_mode in ("Enviar arquivo PGN", "Enviar arquivo JSON"):
             is_json = source_mode == "Enviar arquivo JSON"
             uploaded = st.file_uploader(
@@ -346,7 +381,7 @@ def main():
                         df = parse_pgn(file_text, username.strip(), utc_offset)
 
                 st.success(f"✅ {len(df)} partidas encontradas para **{username}**")
-                render_results(df, username)
+                render_results(aplicar_notas(df, notas), username)
             elif uploaded and not username.strip():
                 st.warning("Preencha o nome de usuário para processar o arquivo.")
         else:
@@ -395,7 +430,7 @@ def main():
                         if frames:
                             df = pd.concat(frames, ignore_index=True)
                             st.success(f"✅ {len(df)} partidas encontradas para **{username}** no período informado")
-                            render_results(df, username)
+                            render_results(aplicar_notas(df, notas), username)
                         else:
                             st.warning("Nenhum arquivo PGN foi encontrado para esse usuário e período.")
 
@@ -410,7 +445,14 @@ def render_results(df, username):
     with col3:
         st.metric("Empates", len(df[df["Resultado"] == "Empate"]))
 
-    st.dataframe(df, width='stretch', hide_index=True)
+    st.dataframe(
+        df,
+        width='stretch',
+        hide_index=True,
+        column_config={
+            "Análise": st.column_config.LinkColumn("Análise", display_text="Abrir",help="Clique para ver a análise da partida"),
+        },
+    )
 
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine="openpyxl") as writer:
@@ -420,6 +462,13 @@ def render_results(df, username):
         for col, width in col_widths.items():
             if col <= chr(64 + len(df.columns)):
                 ws.column_dimensions[col].width = width
+        col_analise = df.columns.get_loc("Análise") + 1
+        for linha in range(2, len(df) + 2):
+            celula = ws.cell(row=linha, column=col_analise)
+            if celula.value:
+                celula.hyperlink = celula.value
+                celula.value = "Abrir"
+                celula.style = "Hyperlink"
 
     output.seek(0)
     st.download_button(
